@@ -1,0 +1,251 @@
+# Atlas boot screen: the disk password prompt in the style of the Atlas lock.
+#
+# The theme's lock image fills the screen; the password is a row of dots above a
+# hairline with a leader dot, in the left third, where the lock screen puts it.
+# After the password goes in, the hairline fills as boot progresses. A password
+# asked for again means the last one failed, as on the lock screen.
+#
+# Geometry is measured off the lock screen on a 2880x1800 panel (1125 logical px
+# at scale 1.6) and scales with the window height. The images are rendered at
+# that size by build.sh, so they are only resampled on other screens.
+
+REF_HEIGHT = 1800;
+f = Window.GetHeight() / REF_HEIGHT;
+
+fun px(n) {
+  return Math.Int(n * f + 0.5);
+}
+
+fun scaled(image) {
+  if (f == 1) return image;
+  return image.Scale(Math.Max(1, px(image.GetWidth())), Math.Max(1, px(image.GetHeight())));
+}
+
+Window.SetBackgroundTopColor(BG_R, BG_G, BG_B);
+Window.SetBackgroundBottomColor(BG_R, BG_G, BG_B);
+
+#----------------------------------------- Background --------------------------------
+
+# Cover the window, cropping the overflow evenly, like PreserveAspectCrop.
+background.image = Image("background.png");
+cover = Math.Max(Window.GetWidth() / background.image.GetWidth(), Window.GetHeight() / background.image.GetHeight());
+background.width = Math.Int(background.image.GetWidth() * cover + 0.5);
+background.height = Math.Int(background.image.GetHeight() * cover + 0.5);
+background.sprite = Sprite(background.image.Scale(background.width, background.height));
+background.sprite.SetPosition(Window.GetX() + (Window.GetWidth() - background.width) / 2,
+                              Window.GetY() + (Window.GetHeight() - background.height) / 2, -10);
+
+#----------------------------------------- Password line --------------------------------
+
+field.x = Window.GetX() + Math.Int(Window.GetWidth() * 0.12);
+field.width = px(528);
+rule.y = Window.GetY() + px(1264);
+rule.height = Math.Max(1, px(2));
+field.text_y = Window.GetY() + px(1232);
+field.text_x = field.x + px(30);
+dots.x = field.x + px(33);
+dots.step = 23 * f;
+dots.max = 21;
+
+global.idle_opacity = 0.45;
+
+rule.image = Image("rule.png").Scale(field.width, rule.height);
+rule.error_image = Image("rule-error.png").Scale(field.width, rule.height);
+rule.sprite = Sprite(rule.image);
+rule.sprite.SetPosition(field.x, rule.y, 10);
+
+# Boot progress: a full-strength copy of the rule, cropped to the progress.
+fill.sprite = Sprite();
+fill.sprite.SetPosition(field.x, rule.y, 11);
+
+leader.image = scaled(Image("leader.png"));
+leader.error_image = scaled(Image("leader-error.png"));
+leader.sprite = Sprite(leader.image);
+leader.sprite.SetPosition(field.x - leader.image.GetWidth() / 2,
+                          rule.y + rule.height / 2 - leader.image.GetHeight() / 2, 12);
+
+label.placeholder = scaled(Image("placeholder.png"));
+label.failed[1] = scaled(Image("failed-1.png"));
+label.failed[2] = scaled(Image("failed-2.png"));
+label.failed[3] = scaled(Image("failed-3.png"));
+label.failed[4] = scaled(Image("failed-4.png"));
+label.failed[5] = scaled(Image("failed-5.png"));
+label.failed[6] = scaled(Image("failed-6.png"));
+label.failed[7] = scaled(Image("failed-7.png"));
+label.failed[8] = scaled(Image("failed-8.png"));
+label.failed[9] = scaled(Image("failed-9.png"));
+label.sprite = Sprite();
+
+dot.image = scaled(Image("dot.png"));
+dot.sprites = [];
+
+fun show_label(image) {
+  label.sprite.SetImage(image);
+  label.sprite.SetPosition(field.text_x, field.text_y - image.GetHeight() / 2, 10);
+  label.sprite.SetOpacity(1);
+}
+
+fun set_line(error, opacity) {
+  if (error) {
+    rule.sprite.SetImage(rule.error_image);
+    leader.sprite.SetImage(leader.error_image);
+  } else {
+    rule.sprite.SetImage(rule.image);
+    leader.sprite.SetImage(leader.image);
+  }
+  rule.sprite.SetOpacity(opacity);
+  leader.sprite.SetOpacity(opacity);
+}
+
+fun show_dots(count) {
+  if (count > dots.max) count = dots.max;
+  for (index = 0; index < count; index++) {
+    if (!dot.sprites[index]) {
+      dot.sprites[index] = Sprite(dot.image);
+      dot.sprites[index].SetPosition(dots.x + Math.Int(index * dots.step),
+                                     field.text_y - dot.image.GetHeight() / 2, 10);
+    }
+    dot.sprites[index].SetOpacity(1);
+  }
+  for (index = count; dot.sprites[index]; index++) {
+    dot.sprites[index].SetOpacity(0);
+  }
+}
+
+fun hide_line() {
+  show_dots(0);
+  label.sprite.SetOpacity(0);
+  rule.sprite.SetOpacity(0);
+  leader.sprite.SetOpacity(0);
+  fill.sprite.SetOpacity(0);
+}
+
+hide_line();
+
+#----------------------------------------- Progress --------------------------------
+
+# Progress freezes while the disk is being unlocked, so ease towards a limit on
+# a timer until real progress overtakes it (as the stock Omarchy theme does).
+global.fake_progress_limit = 0.7;
+global.fake_progress_duration = 15.0;
+global.fake_progress_active = 0;
+global.fake_progress = 0.0;
+global.fake_progress_start_time = 0.0;
+global.animation_frame = 0;
+global.max_progress = 0.0;
+# Plymouth reports progress all along; the line only shows it once the password is in.
+global.progress_shown = 0;
+
+fun update_progress(progress) {
+  if (global.progress_shown != 1 || progress <= global.max_progress) return;
+  global.max_progress = progress;
+  width = Math.Int(field.width * progress);
+  if (width < 1) width = 1;
+  fill.sprite.SetImage(rule.image.Scale(width, rule.height));
+  fill.sprite.SetOpacity(1);
+}
+
+fun start_fake_progress() {
+  global.animation_frame = 0;
+  global.max_progress = 0.0;
+  global.fake_progress = 0.0;
+  global.fake_progress_start_time = 0.0;
+  global.fake_progress_active = 1;
+}
+
+fun refresh_callback() {
+  if (global.fake_progress_active != 1) return;
+  global.animation_frame++;
+  ratio = (global.animation_frame / 50.0) / global.fake_progress_duration;
+  if (ratio > 1.0) ratio = 1.0;
+  global.fake_progress = (1 - (1 - ratio) * (1 - ratio)) * global.fake_progress_limit;
+  update_progress(global.fake_progress);
+}
+
+Plymouth.SetRefreshFunction(refresh_callback);
+
+fun progress_callback(duration, progress) {
+  if (global.fake_progress_start_time == 0.0) global.fake_progress_start_time = duration;
+  if (duration > global.fake_progress_start_time && progress > global.fake_progress) {
+    global.fake_progress_active = 0;
+    update_progress(progress);
+  }
+}
+
+Plymouth.SetBootProgressFunction(progress_callback);
+
+#----------------------------------------- Password --------------------------------
+
+global.password_shown = 0;
+global.password_submitted = 0;
+global.failed_attempts = 0;
+global.error_state = 0;
+
+fun display_password_callback(prompt, bullets) {
+  global.progress_shown = 0;
+  global.fake_progress_active = 0;
+  fill.sprite.SetOpacity(0);
+
+  # Asked again after an answer went in: that answer was wrong.
+  if (global.password_submitted == 1) {
+    global.password_submitted = 0;
+    global.failed_attempts++;
+    global.error_state = 1;
+  }
+  global.password_shown = 1;
+
+  # Typing clears the failure, as on the lock screen.
+  if (bullets > 0) global.error_state = 0;
+
+  show_dots(bullets);
+  if (bullets > 0) {
+    label.sprite.SetOpacity(0);
+    set_line(0, 1);
+  } else if (global.error_state == 1) {
+    show_label(label.failed[Math.Min(global.failed_attempts, 9)]);
+    set_line(1, 1);
+  } else {
+    show_label(label.placeholder);
+    set_line(0, global.idle_opacity);
+  }
+}
+
+fun display_normal_callback() {
+  if (global.password_shown != 1) {
+    hide_line();
+    return;
+  }
+
+  # The answer is in; the hairline becomes the progress bar.
+  global.password_submitted = 1;
+  global.error_state = 0;
+  show_dots(0);
+  label.sprite.SetOpacity(0);
+  set_line(0, global.idle_opacity);
+
+  mode = Plymouth.GetMode();
+  if (mode == "boot" || mode == "resume") {
+    global.progress_shown = 1;
+    start_fake_progress();
+  }
+}
+
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+Plymouth.SetDisplayNormalFunction(display_normal_callback);
+
+#----------------------------------------- Message --------------------------------
+
+message.sprite = Sprite();
+message.sprite.SetPosition(Window.GetX() + 10, Window.GetY() + 10, 10000);
+
+fun display_message_callback(text) {
+  message.sprite.SetImage(Image.Text(text, TEXT_R, TEXT_G, TEXT_B));
+  message.sprite.SetOpacity(1);
+}
+
+fun hide_message_callback(text) {
+  message.sprite.SetOpacity(0);
+}
+
+Plymouth.SetDisplayMessageFunction(display_message_callback);
+Plymouth.SetHideMessageFunction(hide_message_callback);

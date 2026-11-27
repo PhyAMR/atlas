@@ -1,0 +1,11 @@
+[Plymouth Theme]
+Name=Atlas
+Description=Atlas boot screen: the disk password prompt in the style of the Atlas lock.
+ModuleName=script
+
+[script]
+ImageDir=@IMAGE_DIR@
+ScriptFile=@IMAGE_DIR@/atlas.script
+ConsoleLogBackgroundColor=0x101315
+MonospaceFont=Cantarell 11
+Font=Cantarell 11
